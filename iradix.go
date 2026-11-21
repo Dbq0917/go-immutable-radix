@@ -248,26 +248,23 @@ func (t *Txn[T]) mergeChild(n *Node[T]) {
 	}
 }
 
-// insert does a recursive insertion
-func (t *Txn[T]) insert(n *Node[T], k, search []byte, v T) (*Node[T], T, bool) {
-	var zero T
-
+// insert does a recursive insertion. The leaf is created once by the caller
+// and shared through the recursion so large values are not copied at every
+// level of the path. The previous leaf is returned by pointer for the same
+// reason; the public Insert method copies the old value at most once.
+func (t *Txn[T]) insert(n *Node[T], search []byte, leaf *leafNode[T]) (*Node[T], *leafNode[T], bool) {
 	// Handle key exhaustion
 	if len(search) == 0 {
-		var oldVal T
+		var oldLeaf *leafNode[T]
 		didUpdate := false
 		if n.isLeaf() {
-			oldVal = n.leaf.val
+			oldLeaf = n.leaf
 			didUpdate = true
 		}
 
 		nc := t.writeNode(n, true)
-		nc.leaf = &leafNode[T]{
-			mutateCh: make(chan struct{}),
-			key:      k,
-			val:      v,
-		}
-		return nc, oldVal, didUpdate
+		nc.leaf = leaf
+		return nc, oldLeaf, didUpdate
 	}
 
 	// Look for the edge
@@ -279,30 +276,26 @@ func (t *Txn[T]) insert(n *Node[T], k, search []byte, v T) (*Node[T], T, bool) {
 			label: search[0],
 			node: &Node[T]{
 				mutateCh: make(chan struct{}),
-				leaf: &leafNode[T]{
-					mutateCh: make(chan struct{}),
-					key:      k,
-					val:      v,
-				},
-				prefix: search,
+				leaf:     leaf,
+				prefix:   search,
 			},
 		}
 		nc := t.writeNode(n, false)
 		nc.addEdge(e)
-		return nc, zero, false
+		return nc, nil, false
 	}
 
 	// Determine longest prefix of the search key on match
 	commonPrefix := longestPrefix(search, child.prefix)
 	if commonPrefix == len(child.prefix) {
 		search = search[commonPrefix:]
-		newChild, oldVal, didUpdate := t.insert(child, k, search, v)
+		newChild, oldLeaf, didUpdate := t.insert(child, search, leaf)
 		if newChild != nil {
 			nc := t.writeNode(n, false)
 			nc.edges[idx].node = newChild
-			return nc, oldVal, didUpdate
+			return nc, oldLeaf, didUpdate
 		}
-		return nil, oldVal, didUpdate
+		return nil, oldLeaf, didUpdate
 	}
 
 	// Split the node
@@ -324,18 +317,11 @@ func (t *Txn[T]) insert(n *Node[T], k, search []byte, v T) (*Node[T], T, bool) {
 	})
 	modChild.prefix = modChild.prefix[commonPrefix:]
 
-	// Create a new leaf node
-	leaf := &leafNode[T]{
-		mutateCh: make(chan struct{}),
-		key:      k,
-		val:      v,
-	}
-
 	// If the new key is a subset, add to to this node
 	search = search[commonPrefix:]
 	if len(search) == 0 {
 		splitNode.leaf = leaf
-		return nc, zero, false
+		return nc, nil, false
 	}
 
 	// Create a new edge for the node
@@ -347,7 +333,7 @@ func (t *Txn[T]) insert(n *Node[T], k, search []byte, v T) (*Node[T], T, bool) {
 			prefix:   search,
 		},
 	})
-	return nc, zero, false
+	return nc, nil, false
 }
 
 // delete does a recursive deletion
@@ -459,14 +445,23 @@ func (t *Txn[T]) deletePrefix(n *Node[T], search []byte) (*Node[T], int) {
 // Insert is used to add or update a given key. The return provides
 // the previous value and a bool indicating if any was set.
 func (t *Txn[T]) Insert(k []byte, v T) (T, bool) {
-	newRoot, oldVal, didUpdate := t.insert(t.root, k, k, v)
+	leaf := &leafNode[T]{
+		mutateCh: make(chan struct{}),
+		key:      k,
+		val:      v,
+	}
+	newRoot, oldLeaf, didUpdate := t.insert(t.root, k, leaf)
 	if newRoot != nil {
 		t.root = newRoot
 	}
 	if !didUpdate {
 		t.size++
 	}
-	return oldVal, didUpdate
+	if oldLeaf != nil {
+		return oldLeaf.val, didUpdate
+	}
+	var zero T
+	return zero, false
 }
 
 // Delete is used to delete a given key. Returns the old value if any,
