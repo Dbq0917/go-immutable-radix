@@ -107,13 +107,19 @@ func (n *Node[T]) delEdge(label byte) {
 }
 
 func (n *Node[T]) GetWatch(k []byte) (<-chan struct{}, T, bool) {
+	watch, val, ok, _ := n.getWatch(k)
+	return watch, val, ok
+}
+
+func (n *Node[T]) getWatch(k []byte) (<-chan struct{}, T, bool, int) {
 	search := k
 	watch := n.mutateCh
+	depth := 1
 	for {
 		// Check for key exhaustion
 		if len(search) == 0 {
 			if n.isLeaf() {
-				return n.leaf.mutateCh, n.leaf.val, true
+				return n.leaf.mutateCh, n.leaf.val, true, depth
 			}
 			break
 		}
@@ -123,6 +129,7 @@ func (n *Node[T]) GetWatch(k []byte) (<-chan struct{}, T, bool) {
 		if n == nil {
 			break
 		}
+		depth++
 
 		// Update to the finest granularity as the search makes progress
 		watch = n.mutateCh
@@ -135,7 +142,7 @@ func (n *Node[T]) GetWatch(k []byte) (<-chan struct{}, T, bool) {
 		}
 	}
 	var zero T
-	return watch, zero, false
+	return watch, zero, false, depth
 }
 
 func (n *Node[T]) Get(k []byte) (T, bool) {

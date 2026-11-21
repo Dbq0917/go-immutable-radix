@@ -6,6 +6,7 @@ package iradix
 import (
 	"bytes"
 	"strings"
+	"sync/atomic"
 
 	"github.com/hashicorp/golang-lru/v2/simplelru"
 )
@@ -29,6 +30,10 @@ const (
 type Tree[T any] struct {
 	root *Node[T]
 	size int
+
+	// lookupIndex accelerates lookups in trees with long single-child paths.
+	// It contains a sparse sample of existing nodes, not a copy of the keys.
+	lookupIndex atomic.Value
 }
 
 // New returns an empty Tree
@@ -529,7 +534,7 @@ func (t *Txn[T]) Commit() *Tree[T] {
 // CommitOnly is used to finalize the transaction and return a new tree, but
 // does not issue any notifications until Notify is called.
 func (t *Txn[T]) CommitOnly() *Tree[T] {
-	nt := &Tree[T]{t.root, t.size}
+	nt := &Tree[T]{root: t.root, size: t.size}
 	t.writable = nil
 	return nt
 }
@@ -654,7 +659,21 @@ func (t *Tree[T]) Root() *Node[T] {
 // Get is used to lookup a specific key, returning
 // the value and if it was found
 func (t *Tree[T]) Get(k []byte) (T, bool) {
-	return t.root.Get(k)
+	if index := t.getLookupIndex(); index != nil {
+		if leaf, used := index.lookup(k); used {
+			if leaf == nil {
+				var zero T
+				return zero, false
+			}
+			return leaf.val, true
+		}
+	}
+
+	_, val, ok, depth := t.root.getWatch(k)
+	if depth >= lookupIndexMinDepth {
+		t.buildLookupIndex()
+	}
+	return val, ok
 }
 
 // longestPrefix finds the length of the shared prefix
