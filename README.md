@@ -15,6 +15,44 @@ in a more efficient manner than performing each operation one at a time.
 
 For a mutable variant, see [go-radix](https://github.com/armon/go-radix).
 
+Version Lifecycle
+=================
+
+Every commit returns a new immutable tree that shares its untouched nodes with
+the previous one. Holding on to every old tree (for example by storing each
+commit in a slice or cache) keeps the whole version chain reachable, so the Go
+garbage collector can never reclaim the path copies even though each write only
+copied a single path. On a read-heavy, write-rarely service the live memory can
+therefore grow to several times the actual data size.
+
+`VersionedTree` manages that lifecycle explicitly. It retains the current
+version and any version a reader has pinned, and releases every other
+superseded version on the next commit so its exclusive nodes can be garbage
+collected. Pin a snapshot before traversing it and unpin it afterwards; a
+pinned version is never reaped, so an in-flight traversal cannot have its nodes
+freed underneath it.
+
+```go
+vt := iradix.NewVersionedTree[int]()
+
+// Writes publish a new version and automatically reap unreferenced old ones.
+oldID := vt.CurrentVersion()
+for i := 0; i < 1000; i++ {
+    vt.Insert([]byte(fmt.Sprintf("key-%d", i)), i)
+}
+
+// Readers pin a snapshot for the duration of a traversal.
+if err := vt.Pin(oldID); err != nil {
+    log.Fatal(err)
+}
+defer vt.Unpin(oldID)
+snapshot, _ := vt.Tree(oldID)
+snapshot.Root().Walk(func(k []byte, v int) bool {
+    // The old version stays valid even while commits continue.
+    return false
+})
+```
+
 V2
 ==
 
