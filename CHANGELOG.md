@@ -1,5 +1,10 @@
 # UNRELEASED
 
+FEATURES
+
+* Add `Tree.Merge` for structurally combining two immutable trees while
+  sharing disjoint subtrees.
+
 # 2.0.0 (December 15th, 2022)
 
 * Update API to use generics [[GH-43](https://github.com/hashicorp/go-immutable-radix/pull/43))

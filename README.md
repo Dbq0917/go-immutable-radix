@@ -9,6 +9,7 @@ As a radix tree, it provides the following:
    the hash function is an O(k) operation, and hash tables have very poor cache locality.
  * Minimum / Maximum value lookups
  * Ordered iteration
+ * Structural merging of two trees with subtree sharing
 
 A tree supports using a transaction to batch multiple updates (insert, delete)
 in a more efficient manner than performing each operation one at a time.
@@ -69,5 +70,26 @@ for key, _, ok := it.Next(); ok; key, _, ok = it.Next() {
 // Output:
 //  005
 //  010
+```
+
+Trees can be merged without rebuilding either input. Subtrees that only exist
+in one input are shared directly. When a key exists in both trees, the value
+from the argument tree wins by default; pass a resolver to choose the result:
+
+```go
+base := iradix.New[int]()
+base, _, _ = base.Insert([]byte("a"), 1)
+
+increment := iradix.New[int]()
+increment, _, _ = increment.Insert([]byte("a"), 2)
+increment, _, _ = increment.Insert([]byte("b"), 3)
+
+merged := base.Merge(increment)
+// "a" is 2 and "b" is 3
+
+merged = base.Merge(increment, func(base, increment int) int {
+    return base + increment
+})
+// "a" is 3
 ```
 
