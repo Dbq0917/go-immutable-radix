@@ -309,21 +309,21 @@ func recursiveWalk[T any](n *Node[T], fn WalkFn[T]) bool {
 	return false
 }
 
-// reverseRecursiveWalk is used to do a reverse pre-order
-// walk of a node recursively. Returns true if the walk
-// should be aborted
+// reverseRecursiveWalk is used to walk a node recursively in
+// reverse order. Returns true if the walk should be aborted.
 func reverseRecursiveWalk[T any](n *Node[T], fn WalkFn[T]) bool {
-	// Visit the leaf values if any
-	if n.leaf != nil && fn(n.leaf.key, n.leaf.val) {
-		return true
-	}
-
 	// Recurse on the children in reverse order
 	for i := len(n.edges) - 1; i >= 0; i-- {
 		e := n.edges[i]
 		if reverseRecursiveWalk(e.node, fn) {
 			return true
 		}
+	}
+
+	// The node's own leaf sorts after all of its children, since it is a
+	// prefix of every key below it.
+	if n.leaf != nil && fn(n.leaf.key, n.leaf.val) {
+		return true
 	}
 	return false
 }
